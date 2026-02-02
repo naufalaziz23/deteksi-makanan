@@ -2,46 +2,56 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Detektor Makanan & Minuman AI</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Pendeteksi Makanan</title>
     <style>
         body {
             font-family: 'Segoe UI', sans-serif;
-            background-color: #f0f2f5;
+            background-color: #2c3e50;
+            color: white;
             display: flex;
             flex-direction: column;
             align-items: center;
-            justify-content: center;
+            justify-content: flex-start;
             min-height: 100vh;
             margin: 0;
-            color: #333;
+            padding: 20px;
         }
 
-        h1 { margin-bottom: 20px; color: #2c3e50; text-align: center; }
+        h1 { font-size: 20px; margin-bottom: 20px; text-align: center; }
 
         #webcam-container {
-            width: 300px;
-            height: 300px;
-            border: 5px solid #fff;
+            width: 100%;
+            max-width: 350px;
+            aspect-ratio: 1 / 1;
+            border: 4px solid #fff;
             border-radius: 15px;
             background-color: #000;
-            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
             overflow: hidden;
             display: flex;
             justify-content: center;
             align-items: center;
+            margin-bottom: 20px;
+            position: relative;
+        }
+
+        /* Trik agar video full di dalam kotak */
+        #webcam-container canvas {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover;
         }
 
         #label-container {
-            width: 300px;
-            margin-top: 20px;
-            background: white;
+            width: 100%;
+            max-width: 350px;
+            background: #fff;
+            color: #333;
             padding: 15px;
-            border-radius: 10px;
-            box-shadow: 0 5px 15px rgba(0,0,0,0.05);
+            border-radius: 15px;
         }
 
-        .label-row { margin-bottom: 10px; }
+        .label-row { margin-bottom: 12px; }
         
         .label-text {
             display: flex;
@@ -53,8 +63,8 @@
 
         .progress-bg {
             background-color: #eee;
-            height: 10px;
-            border-radius: 5px;
+            height: 12px;
+            border-radius: 10px;
             overflow: hidden;
         }
 
@@ -62,28 +72,35 @@
             height: 100%;
             background-color: #3498db;
             width: 0%;
-            transition: width 0.3s;
+            transition: width 0.2s;
         }
 
         button {
-            padding: 12px 30px;
+            padding: 15px 40px;
             background-color: #27ae60;
             color: white;
             border: none;
             border-radius: 50px;
-            font-size: 16px;
+            font-size: 18px;
             font-weight: bold;
             cursor: pointer;
+            width: 100%;
+            max-width: 350px;
             margin-bottom: 20px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
         }
-        button:hover { background-color: #219150; }
-        button:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+        button:disabled { background-color: #95a5a6; cursor: not-allowed; }
+        
+        /* Loading Spinner */
+        #loading-text { display: none; margin-bottom: 10px; font-weight: bold; color: #f1c40f;}
     </style>
 </head>
 <body>
 
-    <h1>🔍 Detektor Makanan/Minuman</h1>
-    <button type="button" onclick="init()">Mulai Kamera</button>
+    <h1>🔍 AI Pendeteksi Makanan</h1>
+    
+    <button type="button" onclick="init()">📸 Mulai Scan</button>
+    <div id="loading-text">Sedang memuat AI...</div>
     
     <div id="webcam-container"></div>
     <div id="label-container"></div>
@@ -93,46 +110,67 @@
     
     <script type="text/javascript">
         // ----------------------------------------------------------------
-        // Link Model Kamu (Pastikan diakhiri dengan tanda / )
+        // URL Model Kamu
         const URL = "https://teachablemachine.withgoogle.com/models/kEvH9tl2I/";
         // ----------------------------------------------------------------
 
         let model, webcam, labelContainer, maxPredictions;
-        let isLooping = false; // Penanda agar loop tidak jalan dobel
+        let isLooping = false;
 
         async function init() {
-            const modelURL = URL + "model.json";
-            const metadataURL = URL + "metadata.json";
-
             const btn = document.querySelector("button");
-            btn.innerText = "Sedang Memuat...";
+            const loadingText = document.getElementById("loading-text");
+            
+            // Matikan tombol agar tidak diklik dobel
             btn.disabled = true;
+            btn.innerText = "Meminta Izin Kamera...";
 
             try {
-                // 1. Load Model
+                // ---------------------------------------------------------
+                // PERBAIKAN: Setup Kamera DULUAN (Supaya Browser Tidak Blokir)
+                // ---------------------------------------------------------
+                const flip = false; // Matikan mirror mode untuk HP
+                
+                // Gunakan ukuran kecil untuk performa ringan
+                webcam = new tmImage.Webcam(200, 200, flip); 
+                
+                // PENTING: Ini baris yang memunculkan popup "Allow Camera"
+                await webcam.setup(); 
+                
+                // Khusus iPhone/iOS: Paksa atribut video agar mau jalan inline
+                if(webcam.webcam) {
+                    webcam.webcam.setAttribute('playsinline', '');
+                    webcam.webcam.setAttribute('muted', '');
+                    webcam.webcam.setAttribute('autoplay', '');
+                }
+
+                // Tempel ke layar segera
+                webcam.canvas.removeAttribute("width");
+                webcam.canvas.removeAttribute("height");
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+                
+                // Putar video
+                await webcam.play();
+                window.requestAnimationFrame(loop); // Mulai loop gambar (walau AI belum siap)
+                isLooping = true;
+
+                // ---------------------------------------------------------
+                // 2. Setelah Kamera Nyala, Baru Download Model AI
+                // ---------------------------------------------------------
+                btn.style.display = "none";
+                loadingText.style.display = "block"; // Munculkan teks loading
+                
+                const modelURL = URL + "model.json";
+                const metadataURL = URL + "metadata.json";
                 model = await tmImage.load(modelURL, metadataURL);
                 maxPredictions = model.getTotalClasses();
 
-                // 2. Setup Webcam
-                const flip = true; 
-                webcam = new tmImage.Webcam(300, 300, flip); 
-                await webcam.setup(); // Meminta izin kamera
-                
-                // 3. Pasang Webcam ke Layar DULUAN (Supaya user langsung lihat kotak hitam)
-                document.getElementById("webcam-container").appendChild(webcam.canvas);
+                // Sembunyikan teks loading setelah selesai
+                loadingText.style.display = "none";
 
-                // 4. Baru Jalankan Video
-                await webcam.play();
-                
-                // 5. Jalankan Loop (Agar video bergerak, bukan foto diam)
-                if (!isLooping) {
-                    window.requestAnimationFrame(loop);
-                    isLooping = true;
-                }
-                
-                // Siapkan Label (Progress Bar)
+                // Setup Label Bar
                 labelContainer = document.getElementById("label-container");
-                labelContainer.innerHTML = ""; // Bersihkan jika ada sisa lama
+                labelContainer.innerHTML = "";
                 for (let i = 0; i < maxPredictions; i++) {
                     let div = document.createElement("div");
                     div.className = "label-row";
@@ -146,47 +184,44 @@
                         </div>`;
                     labelContainer.appendChild(div);
                 }
-                
-                btn.style.display = "none"; // Sembunyikan tombol
 
             } catch (e) {
                 console.error(e);
-                alert("TERJADI ERROR:\n" + e.message + "\n\nPastikan pakai Live Server!"); 
-                btn.innerText = "Gagal. Refresh Halaman.";
+                alert("Tetap Gagal? Coba:\n1. Tutup Browser sepenuhnya lalu buka lagi.\n2. Pastikan izin kamera di 'Settings' HP sudah ON.\n3. Error: " + e.message);
+                btn.innerText = "Gagal. Refresh.";
                 btn.style.backgroundColor = "#e74c3c";
+                btn.disabled = false;
             }
         }
 
-        // FUNGSI UTAMA AGAR GAMBAR BERGERAK (VIDEO)
         async function loop() {
-            webcam.update(); // Update gambar webcam
-            await predict(); // Lakukan prediksi AI
-            window.requestAnimationFrame(loop); // Ulangi terus menerus
+            webcam.update(); 
+            // Hanya prediksi jika model SUDAH selesai didownload
+            if (model) {
+                await predict();
+            }
+            window.requestAnimationFrame(loop);
         }
 
         async function predict() {
-            // Prediksi gambar saat ini
             const prediction = await model.predict(webcam.canvas);
 
             for (let i = 0; i < maxPredictions; i++) {
                 const probability = prediction[i].probability;
                 const percentVal = (probability * 100).toFixed(0);
 
-                // Update Teks Nama & Persen
                 document.getElementById(`name-${i}`).innerText = prediction[i].className;
                 document.getElementById(`percent-${i}`).innerText = percentVal + "%";
                 
-                // Update Panjang Bar
                 const bar = document.getElementById(`bar-${i}`);
                 bar.style.width = percentVal + "%";
 
-                // Logika Warna Bar
                 if (probability > 0.80) {
-                    bar.style.backgroundColor = "#2ecc71"; // Hijau (Yakin)
+                    bar.style.backgroundColor = "#2ecc71"; 
                 } else if (probability > 0.50) {
-                    bar.style.backgroundColor = "#3498db"; // Biru (Lumayan)
+                    bar.style.backgroundColor = "#3498db"; 
                 } else {
-                    bar.style.backgroundColor = "#95a5a6"; // Abu-abu (Ragu)
+                    bar.style.backgroundColor = "#95a5a6"; 
                 }
             }
         }
