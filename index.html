@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detektor Makanan & Minuman AI</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            color: #333;
+        }
+
+        h1 { margin-bottom: 20px; color: #2c3e50; text-align: center; }
+
+        #webcam-container {
+            width: 300px;
+            height: 300px;
+            border: 5px solid #fff;
+            border-radius: 15px;
+            background-color: #000;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #label-container {
+            width: 300px;
+            margin-top: 20px;
+            background: white;
+            padding: 15px;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.05);
+        }
+
+        .label-row { margin-bottom: 10px; }
+        
+        .label-text {
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 5px;
+        }
+
+        .progress-bg {
+            background-color: #eee;
+            height: 10px;
+            border-radius: 5px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background-color: #3498db;
+            width: 0%;
+            transition: width 0.3s;
+        }
+
+        button {
+            padding: 12px 30px;
+            background-color: #27ae60;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-bottom: 20px;
+        }
+        button:hover { background-color: #219150; }
+        button:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+    <h1>🔍 Detektor Makanan/Minuman</h1>
+    <button type="button" onclick="init()">Mulai Kamera</button>
+    
+    <div id="webcam-container"></div>
+    <div id="label-container"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    
+    <script type="text/javascript">
+        // ----------------------------------------------------------------
+        // Link Model Kamu (Pastikan diakhiri dengan tanda / )
+        const URL = "https://teachablemachine.withgoogle.com/models/kEvH9tl2I/";
+        // ----------------------------------------------------------------
+
+        let model, webcam, labelContainer, maxPredictions;
+        let isLooping = false; // Penanda agar loop tidak jalan dobel
+
+        async function init() {
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            const btn = document.querySelector("button");
+            btn.innerText = "Sedang Memuat...";
+            btn.disabled = true;
+
+            try {
+                // 1. Load Model
+                model = await tmImage.load(modelURL, metadataURL);
+                maxPredictions = model.getTotalClasses();
+
+                // 2. Setup Webcam
+                const flip = true; 
+                webcam = new tmImage.Webcam(300, 300, flip); 
+                await webcam.setup(); // Meminta izin kamera
+                
+                // 3. Pasang Webcam ke Layar DULUAN (Supaya user langsung lihat kotak hitam)
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+
+                // 4. Baru Jalankan Video
+                await webcam.play();
+                
+                // 5. Jalankan Loop (Agar video bergerak, bukan foto diam)
+                if (!isLooping) {
+                    window.requestAnimationFrame(loop);
+                    isLooping = true;
+                }
+                
+                // Siapkan Label (Progress Bar)
+                labelContainer = document.getElementById("label-container");
+                labelContainer.innerHTML = ""; // Bersihkan jika ada sisa lama
+                for (let i = 0; i < maxPredictions; i++) {
+                    let div = document.createElement("div");
+                    div.className = "label-row";
+                    div.innerHTML = `
+                        <div class="label-text">
+                            <span id="name-${i}">Class ${i}</span>
+                            <span id="percent-${i}">0%</span>
+                        </div>
+                        <div class="progress-bg">
+                            <div id="bar-${i}" class="progress-fill"></div>
+                        </div>`;
+                    labelContainer.appendChild(div);
+                }
+                
+                btn.style.display = "none"; // Sembunyikan tombol
+
+            } catch (e) {
+                console.error(e);
+                alert("TERJADI ERROR:\n" + e.message + "\n\nPastikan pakai Live Server!"); 
+                btn.innerText = "Gagal. Refresh Halaman.";
+                btn.style.backgroundColor = "#e74c3c";
+            }
+        }
+
+        // FUNGSI UTAMA AGAR GAMBAR BERGERAK (VIDEO)
+        async function loop() {
+            webcam.update(); // Update gambar webcam
+            await predict(); // Lakukan prediksi AI
+            window.requestAnimationFrame(loop); // Ulangi terus menerus
+        }
+
+        async function predict() {
+            // Prediksi gambar saat ini
+            const prediction = await model.predict(webcam.canvas);
+
+            for (let i = 0; i < maxPredictions; i++) {
+                const probability = prediction[i].probability;
+                const percentVal = (probability * 100).toFixed(0);
+
+                // Update Teks Nama & Persen
+                document.getElementById(`name-${i}`).innerText = prediction[i].className;
+                document.getElementById(`percent-${i}`).innerText = percentVal + "%";
+                
+                // Update Panjang Bar
+                const bar = document.getElementById(`bar-${i}`);
+                bar.style.width = percentVal + "%";
+
+                // Logika Warna Bar
+                if (probability > 0.80) {
+                    bar.style.backgroundColor = "#2ecc71"; // Hijau (Yakin)
+                } else if (probability > 0.50) {
+                    bar.style.backgroundColor = "#3498db"; // Biru (Lumayan)
+                } else {
+                    bar.style.backgroundColor = "#95a5a6"; // Abu-abu (Ragu)
+                }
+            }
+        }
+    </script>
+</body>
+</html>
